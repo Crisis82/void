@@ -1,0 +1,178 @@
+# Keep the XBPS repository up to date: check for new releases, commit the
+# template changes, build what changed and publish it, then report failures
+# as GitHub issues. Each step is a script in ci/.
+name: Update repository
+
+on:
+  schedule:
+    - cron: "15 5 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["srcpkgs/**", "upstream-templates.txt", "ci/**", ".github/workflows/**"]
+
+# Two runs at once would race on the same commits and release files.
+concurrency:
+  group: repository
+  cancel-in-progress: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  update:
+    name: Check for updates
+    runs-on: ubuntu-latest
+    container: ghcr.io/void-linux/void-glibc-full
+    permissions:
+      contents: write
+    outputs:
+      packages: ${{ steps.plan.outputs.packages }}
+      commit: ${{ steps.push.outputs.commit }}
+    steps:
+      - &prepare-container
+        name: Prepare the Void container
+        shell: sh
+        run: |
+          # Void's CI mirror is the closest to GitHub's runners.
+          mkdir -p /etc/xbps.d
+          cp /usr/share/xbps.d/*-repository-*.conf /etc/xbps.d/
+          sed -i 's|repo-default|repo-ci|g' /etc/xbps.d/*-repository-*.conf
+          xbps-install -Syu xbps
+          xbps-install -yu
+          xbps-install -y bash curl git jq sudo github-cli
+          # xbps-src refuses to run as root.
+          useradd -G xbuilder -M builder
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Update templates
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          chown -R builder: .
+          sudo -E -u builder ci/update.sh
+
+      - name: Plan builds
+        id: plan
+        run: |
+          packages=$(sudo -E -u builder ci/plan.sh | jq -Rnc '[inputs]')
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+
+      - name: Push template changes
+        id: push
+        run: |
+          git push origin "HEAD:$GITHUB_REF_NAME"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - &upload-reports
+        name: Keep failure reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ github.job }}-${{ matrix.package || 'all' }}
+          path: reports/
+          if-no-files-found: ignore
+
+  build:
+    name: Build ${{ matrix.package }}
+    needs: update
+    if: needs.update.outputs.packages != '[]'
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/void-linux/void-glibc-full
+      # Needed by xbps-src's uchroot, as in Void's own CI.
+      options: --privileged
+      volumes:
+        - /dev:/dev
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.update.outputs.packages) }}
+    steps:
+      - *prepare-container
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.update.outputs.commit }}
+          # Builds run upstream code, which has no use for the token.
+          persist-credentials: false
+
+      - name: Build
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          chown -R builder: .
+          sudo -E -u builder ci/build.sh "$PACKAGE"
+
+      - name: Keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.package }}
+          path: out/*.xbps
+
+      - *upload-reports
+
+  publish:
+    name: Publish
+    needs: [update, build]
+    # Also after failed builds: the packages that did build still go out.
+    if: always() && needs.update.result == 'success'
+    runs-on: ubuntu-latest
+    container: ghcr.io/void-linux/void-glibc-full
+    permissions:
+      contents: write
+    steps:
+      - *prepare-container
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.update.outputs.commit }}
+
+      - name: Collect the built packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          path: out/
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIV_KEY: ${{ secrets.PRIV_KEY }}
+          XBPS_PASSPHRASE: ${{ secrets.PRIV_KEY_PASSPHRASE }}
+        run: ci/publish.sh
+
+      - *upload-reports
+
+  report:
+    name: Report
+    needs: [update, build, publish]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - *checkout
+
+      - name: Collect the failure reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: reports-*
+          path: reports/
+          merge-multiple: true
+
+      - name: Report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PLANNED: ${{ needs.update.outputs.packages }}
+          UPDATE_RESULT: ${{ needs.update.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+        run: ci/report.sh

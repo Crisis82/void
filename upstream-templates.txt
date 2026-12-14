@@ -1,0 +1,6 @@
+# Packages whose templates are copied from the official void-packages.
+# Void maintains these templates but publishes no binaries for them,
+# because they are marked restricted (their license forbids redistribution
+# by Void).
+discord
+spotify
