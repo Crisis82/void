@@ -44,6 +44,9 @@ jobs:
           xbps-install -Syu xbps
           xbps-install -yu
           xbps-install -y bash curl git jq sudo github-cli
+          # The checkout belongs to another user than the container's root,
+          # and git ignores repositories it does not trust.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           # xbps-src refuses to run as root.
           useradd -G xbuilder -M builder
 
