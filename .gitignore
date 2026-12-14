@@ -3,9 +3,6 @@ void-packages/
 out/
 reports/
 
-# Files set aside, kept only on this machine
-unused/
-
 # Never commit a signing key
 *.pem
 *.key
