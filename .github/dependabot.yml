@@ -1,0 +1,17 @@
+# Dependabot opens a pull request when an action used by the workflow has a
+# new version. The workflow pins each action to an exact commit, so without
+# these updates the pins would age until GitHub retires the runtime they use.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    # Use a new version only once it is 5 days old: a broken or compromised
+    # release is usually pulled within that time.
+    cooldown:
+      default-days: 5
+    # One pull request for all actions, instead of one each.
+    groups:
+      actions:
+        patterns: ["*"]

@@ -27,25 +27,25 @@ for job in update build publish; do
 	fi
 done
 
-gh label create automation --color B60205 --force \
+retry gh label create automation --color B60205 --force \
 	--description "Opened and closed by the update workflow" >/dev/null
-open_issues=$(gh issue list --label automation --state open --json number,title --limit 100)
+open_issues=$(retry gh issue list --label automation --state open --json number,title --limit 100)
 
 # Open or update the issue of $1 with the reports in $2..., or close it when there are none.
 sync_issue() {
-	local name="$1" title="$1: automatic update failing" number body
+	local title="$1: automatic update failing" number body
 	shift
 	number=$(jq -r --arg title "$title" '.[] | select(.title == $title) | .number' <<<"$open_issues")
 
 	if [ "$#" -gt 0 ]; then
 		body="$(cat "$@")"$'\n\n'"[Run log]($RUN_URL)"$'\n\n'"This issue closes by itself when the next run goes through."
 		if [ -n "$number" ]; then
-			gh issue edit "$number" --body "$body" >/dev/null
+			retry gh issue edit "$number" --body "$body" >/dev/null
 		else
-			gh issue create --title "$title" --label automation --body "$body" >/dev/null
+			retry gh issue create --title "$title" --label automation --body "$body" >/dev/null
 		fi
 	elif [ -n "$number" ]; then
-		gh issue close "$number" --comment "Fixed in $RUN_URL" >/dev/null
+		retry gh issue close "$number" --comment "Fixed in $RUN_URL" >/dev/null
 	fi
 }
 

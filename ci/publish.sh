@@ -36,13 +36,14 @@ for file in out/*.xbps; do
 	new_files+=("$(basename "$file")")
 done
 
-if ! gh release view "$TAG" >/dev/null 2>&1; then
-	gh release create "$TAG" --title "Binary repository for x86_64" \
+if ! retry gh release view "$TAG" >/dev/null 2>&1; then
+	retry gh release create "$TAG" --title "Binary repository for x86_64" \
 		--notes "Add it with: repository=https://github.com/$GH_REPO/releases/download/$TAG"
 fi
 kept=()
 dropped=0
-for asset in $(gh release view "$TAG" --json assets --jq '.assets[].name | select(endswith(".xbps"))'); do
+assets=$(retry gh release view "$TAG" --json assets --jq '.assets[].name')
+while read -r asset; do
 	package=$(xbps-uhelper getpkgname "$(basename "$asset" .x86_64.xbps)")
 	if [ -n "${rebuilt[$package]:-}" ]; then
 		continue
@@ -51,7 +52,7 @@ for asset in $(gh release view "$TAG" --json assets --jq '.assets[].name | selec
 	else
 		dropped=1
 	fi
-done
+done < <(grep '\.xbps$' <<<"$assets")
 
 if [ "${#new_files[@]}" -eq 0 ] && [ "$dropped" -eq 0 ]; then
 	echo "Nothing to publish."
@@ -64,7 +65,7 @@ trap 'rm -rf "$repo" "$key"' EXIT
 printf '%s\n' "$PRIV_KEY" > "$key"
 
 for asset in "${kept[@]}"; do
-	gh release download "$TAG" --dir "$repo" --pattern "$asset" --pattern "$asset.sig2"
+	retry gh release download "$TAG" --clobber --dir "$repo" --pattern "$asset" --pattern "$asset.sig2"
 done
 
 # Index and sign. Only the new packages need a signature; the others keep theirs.
@@ -80,11 +81,12 @@ done
 
 # Upload packages first, then the index, then delete what is no longer used.
 for file in "${new_files[@]}"; do
-	gh release upload "$TAG" --clobber "$file" "$file.sig2"
+	retry gh release upload "$TAG" --clobber "$file" "$file.sig2"
 done
-gh release upload "$TAG" --clobber ./*-repodata
-for asset in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do
-	[ -e "$asset" ] || gh release delete-asset "$TAG" "$asset" --yes
-done
+retry gh release upload "$TAG" --clobber ./*-repodata
+assets=$(retry gh release view "$TAG" --json assets --jq '.assets[].name')
+while read -r asset; do
+	[ -e "$asset" ] || retry gh release delete-asset "$TAG" "$asset" --yes
+done <<<"$assets"
 
 echo "Published: ${new_files[*]:-no new packages}"

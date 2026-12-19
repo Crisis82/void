@@ -62,19 +62,28 @@ if [ -n "${GITHUB_ACTIONS:-}" ]; then
 	grep -qx 'XBPS_CHROOT_CMD=uchroot' etc/conf || echo 'XBPS_CHROOT_CMD=uchroot' >> etc/conf
 fi
 
-if ! bootstrap_log=$(./xbps-src binary-bootstrap 2>&1); then
+if ! bootstrap_log=$(retry ./xbps-src binary-bootstrap 2>&1); then
 	cd ..
 	fail "$package" build \
 		"the xbps-src build environment could not be set up." \
-		"Void (its mirror is unreachable or out of sync); retry later" \
+		"Void (its mirror is unreachable or out of sync); the next run tries again" \
 		"xbps-src binary-bootstrap" "$(tail -n 40 <<<"$bootstrap_log")"
 	exit 1
 fi
 
+# A failed download is retried, since servers fail now and then; any other
+# failure would only repeat itself.
 log=$(mktemp)
-status=0
-./xbps-src -j "$(nproc)" pkg "$package" 2>&1 | tee "$log" || status=$?
-sed -i 's/\x1b\[[0-9;]*m//g' "$log"
+for attempt in 1 2 3; do
+	status=0
+	./xbps-src -j "$(nproc)" pkg "$package" 2>&1 | tee "$log" || status=$?
+	sed -i 's/\x1b\[[0-9;]*m//g' "$log"
+	if [ "$status" -eq 0 ] || ! grep -q 'failed to fetch' "$log" || [ "$attempt" -eq 3 ]; then
+		break
+	fi
+	echo "::warning title=$package::download failed, trying again in 30 seconds"
+	sleep 30
+done
 cd ..
 
 # xbps-src can report an error in a template function and still finish the

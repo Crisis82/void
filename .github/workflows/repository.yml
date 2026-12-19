@@ -37,13 +37,15 @@ jobs:
         name: Prepare the Void container
         shell: sh
         run: |
+          # Mirrors fail now and then: try each install up to 3 times.
+          retry() { for _ in 1 2 3; do "$@" && return; sleep 30; done; return 1; }
           # Void's CI mirror is the closest to GitHub's runners.
           mkdir -p /etc/xbps.d
           cp /usr/share/xbps.d/*-repository-*.conf /etc/xbps.d/
           sed -i 's|repo-default|repo-ci|g' /etc/xbps.d/*-repository-*.conf
-          xbps-install -Syu xbps
-          xbps-install -yu
-          xbps-install -y bash curl git jq sudo github-cli
+          retry xbps-install -Syu xbps
+          retry xbps-install -yu
+          retry xbps-install -y bash curl git jq sudo github-cli
           # The checkout belongs to another user than the container's root,
           # and git ignores repositories it does not trust.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -68,7 +70,7 @@ jobs:
       - name: Push template changes
         id: push
         run: |
-          git push origin "HEAD:$GITHUB_REF_NAME"
+          ci/push.sh "$GITHUB_REF_NAME"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - &upload-reports
@@ -76,12 +78,12 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: reports-${{ github.job }}-${{ matrix.package || 'all' }}
+          name: reports-${{ github.job }}-${{ strategy.job-index }}
           path: reports/
           if-no-files-found: ignore
 
   build:
-    name: Build ${{ matrix.package }}
+    name: Build
     needs: update
     if: needs.update.outputs.packages != '[]'
     runs-on: ubuntu-latest

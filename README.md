@@ -39,12 +39,15 @@ Each job calls one script in `ci/`, so the same steps can also run on a Void mac
 2. **`ci/plan.sh`** decides what to build, by comparing each template with what is published.
    A package is built when its version is not the published one, or when the published package no longer installs on current Void.
    The second case happens when a library it links to changes version in Void (a soname bump): the template gets a revision bump, so the rebuilt package replaces the broken one on every system.
+   Before a build, the checksum in the template is checked against the real source file: when upstream replaced the file without a new version, which also happens to void-packages templates, the checksum is updated and the run shows a warning.
+   **`ci/push.sh`** then pushes the template commits; if someone pushed to `main` during the run, it rebases on top of it first.
 3. **`ci/build.sh`** builds each package with `xbps-src`, in its own job, so one failure does not stop the others.
 4. **`ci/publish.sh`** adds the new packages to the GitHub release that serves the repository, signs the index again and removes the old files.
    New files are uploaded before old ones are removed, so the repository stays usable during the upload.
 5. **`ci/report.sh`** writes a summary of the run and keeps one GitHub issue open for each package that fails.
 
 Since the workflow compares with what is actually published, nothing gets lost: a package that failed today is tried again tomorrow, without any manual step.
+Network operations (mirrors, downloads, GitHub) are tried up to 3 times before they count as a failure, so a server that hiccups does not open an issue.
 
 ## When something fails
 
@@ -56,6 +59,9 @@ Most failures are fixed by editing the template named in the issue and pushing i
 
 Note that GitHub turns off scheduled workflows after 60 days without commits.
 The update commits normally prevent that, but after a long quiet period it's worth checking that the workflow is still enabled in the Actions tab.
+
+The actions used by the workflow are pinned to exact commits, so a changed action cannot slip in unnoticed.
+Dependabot (`.github/dependabot.yml`) opens one pull request a month when they have new versions at least 5 days old: merging it is the only manual step, and it keeps the workflow from breaking when GitHub retires old action runtimes.
 
 ## Adding a package
 

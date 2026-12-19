@@ -32,24 +32,20 @@ sync_from_upstream() {
 
 	rm -rf "srcpkgs/$package"
 	git -C void-packages archive HEAD "srcpkgs/$package" | tar -x
-	commit_package "$package" "$package: update to ${theirs%_*} from void-packages"
+	commit_package "$package" "$package: update to $theirs from void-packages (was $ours)"
 	echo "$package: $ours -> $theirs (from void-packages)"
 }
 
-# Print the SHA256 of each distfile of $1, space separated.
-distfiles_checksum() {
-	local url sum sums=()
+# Run update-check on $1 and print its output.
+# Fail when it errors out or finds no version at all.
+update_check() {
+	local output status=0
 
-	for url in $(cd void-packages && ./xbps-src show "$1" | sed -n 's/^distfiles:\s*//p'); do
-		url="${url%%>*}"  # "url>name" saves the file as name
-		if ! sum=$(curl --fail --silent --show-error --location "$url" | sha256sum | cut -d' ' -f1); then
-			echo "$url"
-			return 1
-		fi
-		sums+=("$sum")
-	done
-	echo "${sums[*]}"
+	output=$(cd void-packages && ./xbps-src update-check "$1" 2>&1) || status=$?
+	echo "$output"
+	[ "$status" -eq 0 ] && ! grep -q 'NO VERSION' <<<"$output"
 }
+
 
 # Bump $1 to its latest upstream release, if there is a newer one.
 check_for_update() {
@@ -57,8 +53,7 @@ check_for_update() {
 	local version_source="homepage and distfiles in $template"
 
 	[ -f "srcpkgs/$package/update" ] && version_source="srcpkgs/$package/update"
-	if ! output=$(cd void-packages && ./xbps-src update-check "$package" 2>&1) \
-		|| grep -q 'NO VERSION' <<<"$output"; then
+	if ! output=$(retry update_check "$package"); then
 		fail "$package" update \
 			"update-check could not find any version of this package." \
 			"upstream (the release page moved or changed format)" \
@@ -86,12 +81,8 @@ check_for_update() {
 		return
 	fi
 
-	if [ "$(wc -w <<<"$checksum")" -gt 1 ]; then
-		checksum="\"$checksum\""
-	fi
-	sed -i "s/^checksum=.*/checksum=$checksum/" "$template"
+	set_checksum "$template" "$checksum"
 	cp "$template" "void-packages/$template"
-
 	commit_package "$package" "$package: update to $latest"
 	echo "$package: $current -> ${latest}_1"
 }
