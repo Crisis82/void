@@ -1,6 +1,6 @@
 # Template file for 'webcord'
 pkgname=webcord
-version=4.14.0
+version=5.0.3
 revision=1
 archs="x86_64"
 create_wrksrc=yes
@@ -10,7 +10,7 @@ maintainer="Crisis82 <crisis82@users.noreply.github.com>"
 license="MIT"
 homepage="https://github.com/SpacingBat3/WebCord"
 distfiles="${homepage}/releases/download/v${version}/webcord_${version}_amd64.deb"
-checksum=977df3d4cc1eaea1b5572c4a5bacd26909e20f67d25dc9e502198d121d4385a2
+checksum=9a1f17557487574a1b53dc5a1a8af0be4f30db63f8e32143d99386a757aa5060
 nopie=yes
 nostrip=yes
 
